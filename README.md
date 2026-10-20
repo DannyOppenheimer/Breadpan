@@ -1,56 +1,93 @@
-# Welcome to your Expo app 👋
+# Breadpan
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A personal finance app in the spirit of Rocket Money: link bank accounts, see
+spending and net worth, and catch every subscription.
 
-## Get started
+- **App:** Expo (SDK 58) + Expo Router + TanStack Query, in `src/`
+- **Backend:** Supabase (Postgres + Auth + Edge Functions), in `supabase/`
+- **Bank data:** Plaid (`/transactions/sync` + webhooks)
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+src/app/            screens (sign-in, and tabs: overview, transactions, recurring, accounts)
+src/lib/            supabase client, auth context, data hooks (api.ts), formatting
+supabase/migrations schema + row level security + Vault helpers for Plaid tokens
+supabase/functions/ plaid-link-token, plaid-exchange-token, plaid-sync, plaid-webhook
+supabase/functions/_shared/recurring.ts   subscription / bill detection
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## One-time setup
 
-### Other setup steps
+### 1. Plaid
+Sign up at <https://dashboard.plaid.com> and copy your **sandbox** client ID and secret.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+### 2. Supabase
+Create a project at <https://supabase.com/dashboard>, then:
 
-## Learn more
+```sh
+npx supabase login
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push                       # creates tables + RLS
+npx supabase secrets set PLAID_CLIENT_ID=... PLAID_SECRET=... PLAID_ENV=sandbox
+npx supabase functions deploy              # deploys all four functions
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+### 3. App environment
+```sh
+cp .env.example .env.local   # fill in the project URL and publishable key
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+`.env.local` isn't uploaded to EAS, so add the same two variables to EAS for cloud builds:
 
-## Join the community
+```sh
+npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_URL --value https://<ref>.supabase.co --visibility plaintext
+npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY --value sb_publishable_... --visibility plaintext
+```
+(Repeat with `--environment preview` / `production` when you get there.)
 
-Join our community of developers creating universal apps.
+### 4. Development build on your iPhone (no Mac needed)
+Plaid Link has native code, so the app can't run in Expo Go.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```sh
+npx eas-cli@latest login
+npx eas-cli@latest init                    # links the project to your Expo account
+npx eas-cli@latest device:create           # register your iPhone (open the link on the phone)
+npx eas-cli@latest build --profile development --platform ios
+```
+
+Install the build from the link/QR code EAS gives you, then start the dev server:
+
+```sh
+npx expo start --tunnel
+```
+
+`--tunnel` matters on WSL: your phone can't reach the WSL network directly.
+
+Before your first iOS build, change `ios.bundleIdentifier` / `android.package`
+in `app.json` from `com.breadpan.app` to something you own.
+
+### Trying it out
+Sign up in the app, open **Accounts → Link a bank account**, pick any bank and
+use Plaid's sandbox login `user_transactions_dynamic` / any password for
+realistic, recurring transaction data (or `user_good` / `pass_good`).
+Pull down on any screen to resync.
+
+## How it fits together
+
+1. The app asks `plaid-link-token` for a Link token and opens Plaid Link.
+2. On success, `plaid-exchange-token` swaps the public token for an access
+   token, stores it encrypted in **Supabase Vault**, and runs the first sync.
+3. Plaid calls `plaid-webhook` (signature-verified) whenever new transactions
+   are available; it syncs in the background.
+4. Every sync re-runs recurring detection and upserts `recurring_charges`.
+5. The app reads tables directly with supabase-js; **row level security**
+   limits every query to the signed-in user. Clients can't read access tokens.
+
+## Commands
+
+```sh
+npx expo start --tunnel   # dev server
+npm run typecheck         # app types
+npx expo lint
+npx supabase functions deploy <name>
+npx supabase gen types typescript --linked > src/lib/database.types.ts
+```
