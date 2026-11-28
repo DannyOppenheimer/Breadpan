@@ -55,20 +55,19 @@ export type Goal = {
   id: string;
   target_amount: number;
   target_date: string;
-  /** null = every account (net worth). */
+  /** Accounts the goal covers. null (older goals) = every checking, savings and card account. */
   account_ids: string[] | null;
-  /** Also count credit cards that the chosen accounts pay off. */
-  include_linked_cards: boolean;
 };
 
-export type GoalInput = Omit<Goal, 'id'>;
+/** A new goal has no id yet; saving one with an id updates it. */
+export type GoalInput = Omit<Goal, 'id'> & { id?: string };
 
 const keys = {
   items: ['plaid_items'],
   accounts: ['accounts'],
   history: ['transactions', 'history'],
   recurring: ['recurring_charges'],
-  goal: ['goal'],
+  goals: ['goals'],
 } as const;
 
 function unwrap<T>({ data, error }: { data: T | null; error: unknown }): T {
@@ -153,12 +152,13 @@ export function useDismissRecurring() {
   });
 }
 
-export function useGoal() {
+/** Every goal, oldest first (the order they're numbered on the dashboard). */
+export function useGoals() {
   return useQuery({
-    queryKey: keys.goal,
+    queryKey: keys.goals,
     queryFn: async () =>
-      unwrap<Goal | null>(
-        await supabase.from('goals').select('id, target_amount, target_date, account_ids, include_linked_cards').maybeSingle(),
+      unwrap<Goal[]>(
+        await supabase.from('goals').select('id, target_amount, target_date, account_ids').order('created_at'),
       ),
   });
 }
@@ -166,13 +166,15 @@ export function useGoal() {
 export function useSaveGoal() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (goal: GoalInput) =>
-      unwrap(
-        await supabase
-          .from('goals')
-          .upsert({ ...goal, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }),
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goal }),
+    mutationFn: async ({ id, ...goal }: GoalInput) => {
+      const row = { ...goal, include_linked_cards: false, updated_at: new Date().toISOString() };
+      return unwrap(
+        id
+          ? await supabase.from('goals').update(row).eq('id', id)
+          : await supabase.from('goals').insert(row),
+      );
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goals }),
   });
 }
 
@@ -180,7 +182,7 @@ export function useDeleteGoal() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => unwrap(await supabase.from('goals').delete().eq('id', id)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goal }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goals }),
   });
 }
 

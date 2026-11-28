@@ -3,20 +3,19 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
-  interpolate,
+  FadeIn,
+  FadeOut,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withRepeat,
-  withSequence,
-  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { SvgXml } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { butteredSliceSvg, logoSvg, sliceEdgeSvg } from '@/constants/brand';
+import { Bread, LOAF_BOTTOM, loafTop, logoSvg, sliceCutSvg, sliceEdgeSvg } from '@/constants/brand';
 import { playBreadSlap } from '@/lib/slap';
 
 const LOGO_XML = logoSvg();
@@ -31,35 +30,65 @@ export function BreadLogo({ size = 64, style }: { size?: number; style?: StylePr
 }
 
 const SLICES = 6;
-/** Width of one slice seen edge-on, as a fraction of its face width. */
-const EDGE = 0.26;
-/** Distance between fanned-out slices, as a fraction of a slice's width. */
-const SPREAD = 0.74;
-/** Height of the wave the fanned slices ride, as a fraction of a slice's width. */
-const WAVE = 0.3;
-/** Phase offset between neighbouring slices along the wave. */
-const WAVE_STEP = 0.95;
-/** Max tilt, in degrees, as a slice rides the wave's slope. */
-const TILT = 16;
+/** Loaf length, as a multiple of its height. */
+const LOAF = 1.8;
+/** Widest gap between neighbouring slices, as a fraction of the loaf's height. */
+const GAP = 0.2;
+/** How much of a gap the cut face fills when the loaf is fully apart. */
+const CUT = 0.55;
+/** How high the slices float when apart, as a fraction of the loaf's height. */
+const LIFT = 0.07;
+/** Fan-out tilt of the outermost slices, in degrees. */
+const TILT = 7;
+/** One full apart-and-together loop. */
+const CYCLE_MS = 1800;
 
-const FACE_XML = Array.from({ length: SLICES }, (_, i) => butteredSliceSvg(i));
+// Points in the loop, as fractions of it.
+/** First slice starts to pull away; the rest follow in a ripple. */
+const APART_AT = 0.04;
+const RIPPLE = 0.04;
+const APART_FOR = 0.34;
+/** Every slice heads home together... */
+const TOGETHER_AT = 0.6;
+const TOGETHER_FOR = 0.18;
+/** ...and they land as one loaf here, with a squash. */
+const LAND_AT = TOGETHER_AT + TOGETHER_FOR;
+
 const EDGE_XML = Array.from({ length: SLICES }, (_, i) => sliceEdgeSvg(i, SLICES));
+const CUT_XML = Array.from({ length: SLICES }, (_, i) => sliceCutSvg(i));
 
-const TIMING = {
-  intro: 260,
-  open: 620,
-  hold: 760,
-  close: 300,
-  rest: 420,
-};
+function clamp01(x: number) {
+  'worklet';
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** How far apart slice `i` is at point `t` of the loop: 0 = joined, ~1 = fully apart. */
+function apartness(t: number, i: number) {
+  'worklet';
+  // Out: ease out with a soft overshoot, so the slices settle into place.
+  const x = clamp01((t - APART_AT - i * RIPPLE) / APART_FOR) - 1;
+  const out = 1 + 2.2 * x * x * x + 1.2 * x * x;
+  // In: accelerate, so they meet with a bit of snap.
+  const y = clamp01((t - TOGETHER_AT) / TOGETHER_FOR);
+  return out * (1 - y * y * y);
+}
+
+/** The loaf's squash on landing: a quick, damped wobble. */
+function landing(t: number) {
+  'worklet';
+  if (t < LAND_AT) return 0;
+  const u = (t - LAND_AT) / (1 - LAND_AT);
+  return Math.exp(-5 * u) * Math.cos(u * Math.PI * 3.2);
+}
 
 /**
  * Breadpan's loading indicator, used everywhere instead of a spinner.
  *
- * It starts as a loaf seen from the side. The loaf then accordions out into
- * buttered slices riding a wave, snaps shut with a slap, and goes again.
+ * A loaf seen from the side ripples apart into slices, floats for a beat with
+ * its cut faces showing, then snaps back together with a little squash (and a
+ * slap). It loops until it's unmounted.
  *
- * `size` is the width of one slice; the loader is about 4.7× as wide.
+ * `size` is the height of the loaf; the loader is about 3× as wide.
  */
 export function BreadLoader({
   size = 40,
@@ -67,134 +96,140 @@ export function BreadLoader({
   style,
 }: {
   size?: number;
-  /** Play the bread slap each time the loaf snaps shut. */
+  /** Play the bread slap each time the loaf lands back together. */
   sound?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const open = useSharedValue(0);
-  const wave = useSharedValue(0);
-  const squash = useSharedValue(0);
+  const t = useSharedValue(0);
 
   useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    t.set(0);
+    t.set(withRepeat(withTiming(1, { duration: CYCLE_MS, easing: Easing.linear }), -1, false));
+    return () => cancelAnimation(t);
+  }, [t]);
 
-    const cycle = () => {
-      if (!alive) return;
-      open.set(
-        withSequence(
-          withTiming(1, { duration: TIMING.open, easing: Easing.out(Easing.back(1.4)) }),
-          withDelay(
-            TIMING.hold,
-            withTiming(0, { duration: TIMING.close, easing: Easing.in(Easing.cubic) }, (finished) => {
-              'worklet';
-              if (finished) scheduleOnRN(slam);
-            }),
-          ),
-        ),
-      );
+  useAnimatedReaction(
+    () => t.get() >= LAND_AT,
+    (landed, before) => {
+      if (sound && landed && before === false) scheduleOnRN(playBreadSlap);
+    },
+    [sound],
+  );
+
+  const loafWidth = size * LOAF;
+  const sliceWidth = loafWidth / SLICES;
+  const gap = size * GAP;
+  const width = loafWidth + (SLICES - 1) * gap + size * 0.4;
+  const height = size * (1 + LIFT * 2 + 0.3);
+  const left = (width - loafWidth) / 2;
+  const top = size * (LIFT * 2 + 0.1);
+
+  const loafStyle = useAnimatedStyle(() => {
+    const b = landing(t.get());
+    return { transform: [{ scaleX: 1 + 0.05 * b }, { scaleY: 1 - 0.07 * b }] };
+  });
+
+  const shadowStyle = useAnimatedStyle(() => {
+    const a = apartness(t.get(), (SLICES - 1) / 2);
+    return {
+      opacity: 0.16 - 0.05 * a,
+      transform: [{ scaleX: 1 + ((SLICES - 1) * gap * a) / loafWidth + 0.04 * landing(t.get()) }],
     };
-
-    const slam = () => {
-      if (!alive) return;
-      if (sound) playBreadSlap();
-      squash.set(withSequence(withTiming(1, { duration: 40 }), withSpring(0, { damping: 7, stiffness: 320 })));
-      timer = setTimeout(cycle, TIMING.rest);
-    };
-
-    wave.set(withRepeat(withTiming(Math.PI * 2, { duration: 1150, easing: Easing.linear }), -1, false));
-    timer = setTimeout(cycle, TIMING.intro);
-
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-      cancelAnimation(open);
-      cancelAnimation(wave);
-      cancelAnimation(squash);
-    };
-  }, [open, wave, squash, sound]);
-
-  const amplitude = size * WAVE;
-  const width = size * (1 + (SLICES - 1) * SPREAD) + size * 0.3;
-  const height = size + amplitude * 2 + size * 0.2;
-
-  const squashStyle = useAnimatedStyle(() => ({
-    transform: [{ scaleX: 1 + 0.07 * squash.get() }, { scaleY: 1 - 0.09 * squash.get() }],
-  }));
+  });
 
   return (
-    <View
+    <Animated.View
+      entering={FadeIn.duration(220)}
+      exiting={FadeOut.duration(160)}
       style={[{ width, height }, styles.loader, style]}
       accessible
       accessibilityRole="progressbar"
       accessibilityLabel="Loading">
-      <Animated.View style={[{ width, height }, squashStyle]}>
-        {FACE_XML.map((_, i) => (
-          <Slice key={i} index={i} size={size} amplitude={amplitude} left={(width - size) / 2} top={(height - size) / 2} open={open} wave={wave} />
+      <Animated.View
+        style={[
+          styles.shadow,
+          { left, top: top + size * 0.93, width: loafWidth, height: size * 0.14, borderRadius: size },
+          shadowStyle,
+        ]}
+      />
+      {/* Squashes from the loaf's base, where it lands. */}
+      <Animated.View
+        style={[StyleSheet.absoluteFill, { transformOrigin: [width / 2, top + size * 0.97, 0] }, loafStyle]}>
+        {EDGE_XML.map((_, i) => (
+          <Slice
+            key={i}
+            index={i}
+            t={t}
+            size={size}
+            width={sliceWidth}
+            gap={gap}
+            left={left + i * sliceWidth}
+            top={top}
+          />
         ))}
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 
 function Slice({
   index,
+  t,
   size,
-  amplitude,
+  width,
+  gap,
   left,
   top,
-  open,
-  wave,
 }: {
   index: number;
+  t: SharedValue<number>;
   size: number;
-  amplitude: number;
+  width: number;
+  gap: number;
   left: number;
   top: number;
-  open: SharedValue<number>;
-  wave: SharedValue<number>;
 }) {
   const offset = index - (SLICES - 1) / 2;
 
   const sliceStyle = useAnimatedStyle(() => {
-    const p = open.get();
-    const phase = wave.get() + index * WAVE_STEP;
+    const now = t.get();
+    const a = apartness(now, index);
+    // While apart, the slices bob on a gentle wave that runs along the loaf.
+    const bob = Math.sin(now * Math.PI * 4 - index * 0.9);
     return {
       transform: [
-        { translateX: interpolate(p, [0, 1], [offset * EDGE * size, offset * SPREAD * size], 'extend') },
-        { translateY: p * amplitude * Math.sin(phase) },
-        { rotate: `${p * TILT * Math.cos(phase)}deg` },
+        { translateX: offset * gap * a },
+        { translateY: -size * a * (LIFT + LIFT * 0.35 * bob) },
+        { rotate: `${(offset / ((SLICES - 1) / 2)) * TILT * a}deg` },
       ],
     };
   });
 
-  // The face swings round from edge-on to face-on as the loaf opens.
-  const faceStyle = useAnimatedStyle(() => {
-    const p = open.get();
-    return {
-      opacity: interpolate(p, [0.08, 0.38], [0, 1], 'clamp'),
-      transform: [{ scaleX: interpolate(p, [0, 0.6], [EDGE, 1], 'clamp') }],
-    };
-  });
+  // The cut face on the slice's left, seen nearly edge-on as the gap opens.
+  const cutStyle = useAnimatedStyle(() => ({
+    opacity: clamp01(apartness(t.get(), index) * 4),
+    transform: [{ scaleX: Math.max(0.001, apartness(t.get(), index)) }],
+  }));
 
-  const edgeStyle = useAnimatedStyle(() => {
-    const p = open.get();
-    return {
-      opacity: interpolate(p, [0.12, 0.4], [1, 0], 'clamp'),
-      transform: [{ scaleX: interpolate(p, [0, 0.4], [1, 2.2], 'clamp') }],
-    };
-  });
-
-  const edgeWidth = size * EDGE;
+  // Where the crust is at this slice's left edge, in px from the loaf's top.
+  const toPx = (y: number) => ((y + 128) / 256) * size;
+  const cutTop = toPx(loafTop((2 * index) / SLICES - 1));
+  const cutWidth = gap * CUT;
 
   return (
-    <Animated.View style={[styles.slice, { left, top, width: size, height: size }, sliceStyle]}>
-      <Animated.View style={[StyleSheet.absoluteFill, faceStyle]}>
-        <SvgXml xml={FACE_XML[index]} width={size} height={size} />
-      </Animated.View>
-      <Animated.View style={[styles.edge, { left: (size - edgeWidth) / 2, width: edgeWidth, height: size }, edgeStyle]}>
-        <SvgXml xml={EDGE_XML[index]} width={edgeWidth} height={size} />
-      </Animated.View>
+    <Animated.View style={[styles.slice, { left, top, width, height: size }, sliceStyle]}>
+      {index > 0 ? (
+        <Animated.View
+          style={[
+            styles.cut,
+            { left: -cutWidth, top: cutTop, width: cutWidth, height: toPx(LOAF_BOTTOM) - cutTop },
+            cutStyle,
+          ]}>
+          <SvgXml xml={CUT_XML[index]} width={cutWidth} height={toPx(LOAF_BOTTOM) - cutTop} />
+        </Animated.View>
+      ) : null}
+      {/* A hair wider than its share, so joined slices show no seam. */}
+      <SvgXml xml={EDGE_XML[index]} width={width + 1} height={size} />
     </Animated.View>
   );
 }
@@ -202,14 +237,17 @@ function Slice({
 const styles = StyleSheet.create({
   loader: {
     alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
+  },
+  shadow: {
+    position: 'absolute',
+    backgroundColor: Bread.ink,
   },
   slice: {
     position: 'absolute',
+    transformOrigin: '50% 100%',
   },
-  edge: {
+  cut: {
     position: 'absolute',
-    top: 0,
+    transformOrigin: '100% 50%',
   },
 });

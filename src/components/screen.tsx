@@ -1,5 +1,5 @@
 import type { PropsWithChildren } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BreadLoader, BreadLogo } from '@/components/bread';
@@ -19,6 +19,9 @@ export function Screen({ title, loading, children }: PropsWithChildren<{ title: 
     <ThemedView style={styles.container}>
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         <ScrollView
+          // iOS: inset the content by the tab bar (it's part of the screen's
+          // safe area), so the last row can scroll clear of it.
+          contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.content}
           refreshControl={
             // The pull gesture still triggers a sync, but the native spinner is
@@ -31,11 +34,12 @@ export function Screen({ title, loading, children }: PropsWithChildren<{ title: 
               progressBackgroundColor="transparent"
             />
           }>
+          {/* Pull-to-refresh progress sits above the title, where the pull started. */}
+          {sync.isPending ? <BreadLoader size={28} style={styles.syncing} /> : null}
           <View style={styles.header}>
             <BreadLogo size={40} />
             <ThemedText type="subtitle">{title}</ThemedText>
           </View>
-          {sync.isPending ? <BreadLoader size={28} style={styles.syncing} /> : null}
           <View style={styles.body}>{loading ? <BreadLoader style={styles.loading} /> : children}</View>
         </ScrollView>
       </SafeAreaView>
@@ -56,7 +60,9 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.four,
+    // On iOS the tab bar inset comes from contentInsetAdjustmentBehavior; on
+    // Android the bar sits below the screen, so only the extra inset is needed.
+    paddingBottom: Platform.OS === 'ios' ? Spacing.six : BottomTabInset + Spacing.four,
   },
   header: {
     flexDirection: 'row',
@@ -64,7 +70,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   syncing: {
-    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
   },
   body: {
     gap: Spacing.two,
