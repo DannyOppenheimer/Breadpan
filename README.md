@@ -21,14 +21,34 @@ supabase/functions/_shared/recurring.ts   subscription / bill detection
 Sign up at <https://dashboard.plaid.com> and copy your **sandbox** client ID and secret.
 
 ### 2. Supabase
-Create a project at <https://supabase.com/dashboard>, then:
+The backend is self-hosted Supabase on the home server, served at
+`https://breadpan-api.dannyoppenheimer.com`. It lives in
+`/home/danny/selfhost/breadpan/` on the server: the upstream `supabase/docker`
+files plus `docker-compose.breadpan.yml`, which holds everything
+Breadpan-specific. Secrets (including the Plaid keys) are in that directory's
+`.env` and never enter this repo.
+
+Only Postgres, auth, PostgREST, the edge runtime and the Envoy gateway run. The
+gateway listens on `127.0.0.1:8001`; Caddy terminates TLS and forwards only
+`/auth/v1/*`, `/rest/v1/*` and `/functions/v1/*`.
+
+The runtime's JWT check is off for all functions, because `plaid-webhook` must
+accept Plaid's unauthenticated calls. Each function authenticates itself: the
+app-facing ones with `withSupabase({ auth: 'user' })`, the webhook by Plaid's
+signature. **A new function must do the same.**
+
+From the server:
 
 ```sh
-npx supabase login
-npx supabase link --project-ref <your-project-ref>
-npx supabase db push                       # creates tables + RLS
-npx supabase secrets set PLAID_CLIENT_ID=... PLAID_SECRET=... PLAID_ENV=sandbox
-npx supabase functions deploy              # deploys all four functions
+# Set the Plaid keys: edit PLAID_CLIENT_ID / PLAID_SECRET / PLAID_ENV in .env, then
+docker compose up -d functions
+
+# Apply a migration
+docker exec -i breadpan-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  < /home/danny/Breadpan/supabase/migrations/<file>.sql
+
+# Deploy the functions from this repo's working tree
+./deploy-functions.sh
 ```
 
 ### 3. App environment
@@ -39,7 +59,7 @@ cp .env.example .env.local   # fill in the project URL and publishable key
 `.env.local` isn't uploaded to EAS, so add the same two variables to EAS for cloud builds:
 
 ```sh
-npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_URL --value https://<ref>.supabase.co --visibility plaintext
+npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_URL --value https://breadpan-api.dannyoppenheimer.com --visibility plaintext
 npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY --value sb_publishable_... --visibility plaintext
 ```
 (Repeat with `--environment preview` / `production` when you get there.)
@@ -88,6 +108,6 @@ Pull down on any screen to resync.
 npx expo start --tunnel   # dev server
 npm run typecheck         # app types
 npx expo lint
-npx supabase functions deploy <name>
-npx supabase gen types typescript --linked > src/lib/database.types.ts
+/home/danny/selfhost/breadpan/deploy-functions.sh   # on the server
+npx supabase gen types typescript --db-url "postgresql://postgres:<POSTGRES_PASSWORD>@<db-host>:5432/postgres" > src/lib/database.types.ts
 ```
