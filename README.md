@@ -8,8 +8,10 @@ spending and net worth, and catch every subscription.
 - **Bank data:** Plaid (`/transactions/sync` + webhooks)
 
 ```
-src/app/            screens (sign-in, and tabs: overview, transactions, recurring, accounts)
+src/app/            screens (sign-in, goal editor, and tabs: overview, unusual, recurring, accounts)
 src/lib/            supabase client, auth context, data hooks (api.ts), formatting
+src/lib/goal.ts     savings goal -> weekly / monthly spending allowance
+src/lib/unusual.ts  per-account outlier detection for the Unusual tab
 supabase/migrations schema + row level security + Vault helpers for Plaid tokens
 supabase/functions/ plaid-link-token, plaid-exchange-token, plaid-sync, plaid-webhook
 supabase/functions/_shared/recurring.ts   subscription / bill detection
@@ -51,39 +53,48 @@ docker exec -i breadpan-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 ./deploy-functions.sh
 ```
 
+### Sign in with Apple
+The app uses native Sign in with Apple (`expo-apple-authentication` +
+`signInWithIdToken`), so the server only needs the bundle ID as a client ID.
+No Services ID or signing key is required. `docker-compose.breadpan.yml` sets
+`GOTRUE_EXTERNAL_APPLE_ENABLED` / `GOTRUE_EXTERNAL_APPLE_CLIENT_ID`. In the Apple
+Developer portal, the App ID `com.dannyoppenheimer.breadpan` needs the
+Sign in with Apple capability. EAS turns it on automatically when it syncs
+capabilities during `eas build`.
+
 ### 3. App environment
-```sh
-cp .env.example .env.local   # fill in the project URL and publishable key
-```
-
-`.env.local` isn't uploaded to EAS, so add the same two variables to EAS for cloud builds:
+The app reads two public values, set as EAS environment variables (they're
+inlined when EAS builds the app or publishes an update):
 
 ```sh
-npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_URL --value https://breadpan-api.dannyoppenheimer.com --visibility plaintext
-npx eas-cli@latest env:create --environment development --name EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY --value sb_publishable_... --visibility plaintext
+npx eas-cli@latest env:create --environment preview --name EXPO_PUBLIC_SUPABASE_URL --value https://breadpan-api.dannyoppenheimer.com --visibility plaintext
+npx eas-cli@latest env:create --environment preview --name EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY --value sb_publishable_... --visibility plaintext
 ```
-(Repeat with `--environment preview` / `production` when you get there.)
+(Repeat with `--environment production` when you get there. `.env.example`
+lists them, if you ever run the app from a local dev server.)
 
-### 4. Development build on your iPhone (no Mac needed)
-Plaid Link has native code, so the app can't run in Expo Go.
+### 4. Install on your iPhone (no Mac needed)
+The app runs as a **preview build**: the JavaScript is bundled in, so it works
+on its own with no dev server. EAS CLI needs `EXPO_TOKEN` (an Expo access
+token) in the environment.
 
 ```sh
-npx eas-cli@latest login
-npx eas-cli@latest init                    # links the project to your Expo account
-npx eas-cli@latest device:create           # register your iPhone (open the link on the phone)
-npx eas-cli@latest build --profile development --platform ios
+npx eas-cli@latest device:create   # once: register your iPhone (open the link on the phone)
+npm run build:ios                  # preview build; install from the link/QR code
 ```
 
-Install the build from the link/QR code EAS gives you, then start the dev server:
+**Shipping changes:** JavaScript-only changes go out over the air, and the app
+picks them up the next time it's opened:
 
 ```sh
-npx expo start --tunnel
+npm run update -- --message "What changed"
 ```
 
-`--tunnel` matters on WSL: your phone can't reach the WSL network directly.
-
-Before your first iOS build, change `ios.bundleIdentifier` / `android.package`
-in `app.json` from `com.breadpan.app` to something you own.
+A change to native code (a new native module, an Expo SDK upgrade, native
+config in `app.json`) needs a new `npm run build:ios`. `runtimeVersion` uses
+the `fingerprint` policy, so an update is only delivered to builds whose native
+code it matches. If you forget to rebuild, the update simply won't reach the
+old build rather than crash it.
 
 ### Trying it out
 Sign up in the app, open **Accounts → Link a bank account**, pick any bank and
@@ -105,7 +116,8 @@ Pull down on any screen to resync.
 ## Commands
 
 ```sh
-npx expo start --tunnel   # dev server
+npm run build:ios         # new preview build (native changes)
+npm run update -- --message "..."   # over-the-air update (JS changes)
 npm run typecheck         # app types
 npx expo lint
 /home/danny/selfhost/breadpan/deploy-functions.sh   # on the server

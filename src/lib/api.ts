@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createPlaidLinkSession, type LinkSuccess } from 'react-native-plaid-link-sdk';
 
-import { startOfMonth } from '@/lib/format';
+import { addDays, today } from '@/lib/format';
 import { supabase } from '@/lib/supabase';
 
 // Row shapes the app reads. Regenerate full types later with
@@ -26,6 +26,7 @@ export type Account = {
 
 export type Transaction = {
   id: string;
+  account_id: string;
   amount: number;
   iso_currency_code: string | null;
   date: string;
@@ -38,6 +39,9 @@ export type Transaction = {
 
 export type RecurringCharge = {
   id: string;
+  merchant_key: string;
+  /** Account the latest charge came from (null until the first sync after it was added). */
+  account_id: string | null;
   display_name: string;
   logo_url: string | null;
   average_amount: number;
@@ -47,19 +51,24 @@ export type RecurringCharge = {
   is_active: boolean;
 };
 
-export type Budget = {
+export type Goal = {
   id: string;
-  category_primary: string;
-  monthly_limit: number;
+  target_amount: number;
+  target_date: string;
+  /** null = every account (net worth). */
+  account_ids: string[] | null;
+  /** Also count credit cards that the chosen accounts pay off. */
+  include_linked_cards: boolean;
 };
+
+export type GoalInput = Omit<Goal, 'id'>;
 
 const keys = {
   items: ['plaid_items'],
   accounts: ['accounts'],
-  transactions: ['transactions'],
-  monthSpending: ['transactions', 'month'],
+  history: ['transactions', 'history'],
   recurring: ['recurring_charges'],
-  budgets: ['budgets'],
+  goal: ['goal'],
 } as const;
 
 function unwrap<T>({ data, error }: { data: T | null; error: unknown }): T {
@@ -90,24 +99,34 @@ export function useAccounts() {
   });
 }
 
-const TXN_COLUMNS = 'id, amount, iso_currency_code, date, name, merchant_name, category_primary, logo_url, pending';
+const TXN_COLUMNS = 'id, account_id, amount, iso_currency_code, date, name, merchant_name, category_primary, logo_url, pending';
+const PAGE = 1000;
 
-export function useTransactions(limit = 200) {
-  return useQuery({
-    queryKey: [...keys.transactions, limit],
-    queryFn: async () =>
-      unwrap<Transaction[]>(
-        await supabase.from('transactions').select(TXN_COLUMNS).order('date', { ascending: false }).limit(limit),
-      ),
-  });
-}
+/** How far back the app looks: enough for per-account spending stats and paycheck detection. */
+export const HISTORY_DAYS = 180;
 
-/** All of this month's transactions, for spending totals and budgets. */
-export function useMonthTransactions() {
+/** Every transaction from the last HISTORY_DAYS days, newest first. */
+export function useHistory() {
   return useQuery({
-    queryKey: keys.monthSpending,
-    queryFn: async () =>
-      unwrap<Transaction[]>(await supabase.from('transactions').select(TXN_COLUMNS).gte('date', startOfMonth())),
+    queryKey: keys.history,
+    queryFn: async () => {
+      const since = addDays(today(), -HISTORY_DAYS);
+      const rows: Transaction[] = [];
+      // PostgREST caps each response, so page through.
+      for (let from = 0; ; from += PAGE) {
+        const page = unwrap<Transaction[]>(
+          await supabase
+            .from('transactions')
+            .select(TXN_COLUMNS)
+            .gte('date', since)
+            .order('date', { ascending: false })
+            .order('id')
+            .range(from, from + PAGE - 1),
+        );
+        rows.push(...page);
+        if (page.length < PAGE) return rows;
+      }
+    },
   });
 }
 
@@ -118,7 +137,7 @@ export function useRecurring() {
       unwrap<RecurringCharge[]>(
         await supabase
           .from('recurring_charges')
-          .select('id, display_name, logo_url, average_amount, last_amount, frequency, next_expected_date, is_active')
+          .select('id, merchant_key, account_id, display_name, logo_url, average_amount, last_amount, frequency, next_expected_date, is_active')
           .eq('is_dismissed', false)
           .order('next_expected_date'),
       ),
@@ -134,20 +153,34 @@ export function useDismissRecurring() {
   });
 }
 
-export function useBudgets() {
+export function useGoal() {
   return useQuery({
-    queryKey: keys.budgets,
+    queryKey: keys.goal,
     queryFn: async () =>
-      unwrap<Budget[]>(await supabase.from('budgets').select('id, category_primary, monthly_limit').order('category_primary')),
+      unwrap<Goal | null>(
+        await supabase.from('goals').select('id, target_amount, target_date, account_ids, include_linked_cards').maybeSingle(),
+      ),
   });
 }
 
-export function useUpsertBudget() {
+export function useSaveGoal() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (b: { category_primary: string; monthly_limit: number }) =>
-      unwrap(await supabase.from('budgets').upsert(b, { onConflict: 'user_id,category_primary' })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.budgets }),
+    mutationFn: async (goal: GoalInput) =>
+      unwrap(
+        await supabase
+          .from('goals')
+          .upsert({ ...goal, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goal }),
+  });
+}
+
+export function useDeleteGoal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => unwrap(await supabase.from('goals').delete().eq('id', id)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.goal }),
   });
 }
 

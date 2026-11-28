@@ -157,7 +157,7 @@ export async function refreshRecurring(admin: SupabaseClient, userId: string) {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await admin
       .from('transactions')
-      .select('amount, date, name, merchant_name, logo_url, category_primary, pending')
+      .select('account_id, amount, date, name, merchant_name, logo_url, category_primary, pending')
       .eq('user_id', userId)
       .gte('date', since)
       .order('date')

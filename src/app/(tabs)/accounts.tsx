@@ -19,7 +19,7 @@ export default function AccountsScreen() {
   }
 
   return (
-    <Screen title="Accounts">
+    <Screen title="Accounts" loading={items.isLoading}>
       {(items.data ?? []).map((item) => (
         <Card key={item.id} style={{ marginTop: 8 }}>
           <SectionTitle

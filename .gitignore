@@ -46,3 +46,9 @@ example
 supabase/functions/.env
 supabase/.temp/
 supabase/.branches/
+
+# Local secrets (Expo access token). Never commit.
+secrets.txt
+
+# Git worktrees (separate branches checked out here)
+.claude/worktrees/

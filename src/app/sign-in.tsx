@@ -1,7 +1,9 @@
-import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, StyleSheet, TextInput } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { useEffect, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, StyleSheet, TextInput, useColorScheme, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BreadLogo } from '@/components/bread';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Button } from '@/components/ui';
@@ -15,6 +17,38 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [loading, setLoading] = useState(false);
+  const scheme = useColorScheme();
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') AppleAuthentication.isAvailableAsync().then(setAppleAvailable);
+  }, []);
+
+  async function signInWithApple() {
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
+      });
+      if (!credential.identityToken) throw new Error('Apple did not return an identity token.');
+
+      const { error } = await supabase.auth.signInWithIdToken({ provider: 'apple', token: credential.identityToken });
+      if (error) throw error;
+
+      // Apple only shares the name on the very first sign-in, so save it now.
+      if (credential.fullName?.givenName || credential.fullName?.familyName) {
+        await supabase.auth.updateUser({
+          data: {
+            full_name: AppleAuthentication.formatFullName(credential.fullName),
+            given_name: credential.fullName.givenName,
+            family_name: credential.fullName.familyName,
+          },
+        });
+      }
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ERR_REQUEST_CANCELED') return;
+      Alert.alert("Couldn't sign in with Apple", e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function submit() {
     setLoading(true);
@@ -34,8 +68,13 @@ export default function SignInScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.form}>
-          <ThemedText type="subtitle">Breadpan</ThemedText>
-          <ThemedText themeColor="textSecondary">See where your money goes and catch every subscription.</ThemedText>
+          <BreadLogo size={128} style={styles.logo} />
+          <ThemedText type="title" style={styles.center}>
+            Breadpan
+          </ThemedText>
+          <ThemedText themeColor="textSecondary" style={styles.center}>
+            Keep an eye on your bread. See where your money goes and catch every subscription.
+          </ThemedText>
 
           <TextInput
             style={inputStyle}
@@ -63,6 +102,29 @@ export default function SignInScreen() {
             title={mode === 'sign-in' ? 'New here? Create an account' : 'Have an account? Sign in'}
             onPress={() => setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in')}
           />
+
+          {appleAvailable ? (
+            <>
+              <View style={styles.divider}>
+                <View style={[styles.line, { backgroundColor: theme.backgroundSelected }]} />
+                <ThemedText type="small" themeColor="textSecondary">
+                  or
+                </ThemedText>
+                <View style={[styles.line, { backgroundColor: theme.backgroundSelected }]} />
+              </View>
+              <AppleAuthentication.AppleAuthenticationButton
+                buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                buttonStyle={
+                  scheme === 'dark'
+                    ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
+                    : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                }
+                cornerRadius={Spacing.three}
+                style={styles.appleButton}
+                onPress={signInWithApple}
+              />
+            </>
+          ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -84,10 +146,29 @@ const styles = StyleSheet.create({
   form: {
     gap: Spacing.three,
   },
+  logo: {
+    alignSelf: 'center',
+  },
+  center: {
+    textAlign: 'center',
+  },
   input: {
     height: 48,
     borderRadius: Spacing.three,
     paddingHorizontal: Spacing.three,
     fontSize: 16,
+  },
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  line: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+  },
+  appleButton: {
+    width: '100%',
+    height: 48,
   },
 });

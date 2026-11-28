@@ -8,16 +8,21 @@ export default function TabLayout() {
   return (
     <NativeTabs
       backgroundColor={theme.background}
-      indicatorColor={theme.backgroundElement}
-      labelStyle={{ selected: { color: theme.text } }}>
+      indicatorColor={theme.backgroundSelected}
+      tintColor={theme.tint}
+      iconColor={{ default: theme.textSecondary, selected: theme.tint }}
+      labelStyle={{ default: { color: theme.textSecondary }, selected: { color: theme.tint } }}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Overview</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="transactions">
-        <NativeTabs.Trigger.Label>Transactions</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="list.bullet" md="receipt_long" />
+      <NativeTabs.Trigger name="unusual">
+        <NativeTabs.Trigger.Label>Unusual</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'exclamationmark.triangle', selected: 'exclamationmark.triangle.fill' }}
+          md="warning"
+        />
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="recurring">

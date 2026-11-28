@@ -21,8 +21,58 @@ export function formatCategory(category: string | null): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function startOfMonth(d = new Date()): string {
-  return new Date(d.getFullYear(), d.getMonth(), 1).toLocaleDateString('en-CA');
+// Calendar dates are YYYY-MM-DD strings in the user's local time zone. Math
+// on them goes through UTC so daylight saving never shifts a day.
+
+const DAY_MS = 86_400_000;
+
+/** A local Date as YYYY-MM-DD. */
+export function toISODate(d: Date): string {
+  return d.toLocaleDateString('en-CA');
+}
+
+export function today(): string {
+  return toISODate(new Date());
+}
+
+function parseUTC(date: string): Date {
+  return new Date(`${date}T00:00:00Z`);
+}
+
+export function addDays(date: string, days: number): string {
+  const d = parseUTC(date);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function addMonths(date: string, months: number): string {
+  const d = parseUTC(date);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whole days from `a` to `b` (negative if `b` is earlier). */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((parseUTC(b).getTime() - parseUTC(a).getTime()) / DAY_MS);
+}
+
+/** Monday of the week containing `date`. */
+export function startOfWeek(date: string): string {
+  const weekday = parseUTC(date).getUTCDay(); // 0 = Sunday
+  return addDays(date, -((weekday + 6) % 7));
+}
+
+export function startOfMonth(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}
+
+export function endOfMonth(date: string): string {
+  return addDays(addMonths(startOfMonth(date), 1), -1);
+}
+
+/** A YYYY-MM-DD string as a local Date (noon, so it's the same day everywhere). */
+export function fromISODate(date: string): Date {
+  return new Date(`${date}T12:00:00`);
 }
 
 /** Converts a recurring charge to its approximate monthly cost. */

@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import type { PropsWithChildren, ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
+import { BreadLoader } from '@/components/bread';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -99,12 +100,12 @@ export function Button({
       disabled={loading}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: primary ? theme.tint : theme.backgroundSelected, opacity: pressed || loading ? 0.7 : 1 },
+        { backgroundColor: primary ? theme.tint : theme.backgroundSelected, opacity: pressed ? 0.7 : 1 },
       ]}>
       {loading ? (
-        <ActivityIndicator color={primary ? '#fff' : theme.text} />
+        <BreadLoader size={22} />
       ) : (
-        <ThemedText type="smallBold" style={primary && { color: '#fff' }}>
+        <ThemedText type="smallBold" style={primary && { color: theme.onTint }}>
           {title}
         </ThemedText>
       )}

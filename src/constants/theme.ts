@@ -1,6 +1,8 @@
 /**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
+ * App colors for light and dark mode, drawn from the bakery: flour and crumb
+ * for surfaces, crust browns for text, a toasted orange for actions. Light mode
+ * is a fresh loaf; dark mode is the toast. The raw art palette lives in
+ * `@/constants/brand`.
  */
 
 import '@/global.css';
@@ -9,24 +11,29 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
-    tint: '#208AEF',
-    positive: '#1A9E5A',
-    negative: '#D93036',
+    text: '#3B2414',
+    background: '#FBF3E4',
+    backgroundElement: '#F4E5C8',
+    backgroundSelected: '#EAD3A8',
+    textSecondary: '#85644A',
+    tint: '#B4561A',
+    /** Text and icons drawn on top of `tint`. */
+    onTint: '#FFFFFF',
+    accent: '#E9A94B',
+    positive: '#4F7F2A',
+    negative: '#B83A26',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
-    tint: '#4CA3F5',
-    positive: '#3DD68C',
-    negative: '#FF6369',
+    text: '#F8EBD6',
+    background: '#1C130D',
+    backgroundElement: '#2B1E15',
+    backgroundSelected: '#3C2B1E',
+    textSecondary: '#C4A788',
+    tint: '#EE9445',
+    onTint: '#2A1608',
+    accent: '#F2C063',
+    positive: '#93C96E',
+    negative: '#FF7E68',
   },
 } as const;
 

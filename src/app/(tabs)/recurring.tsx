@@ -44,7 +44,7 @@ export default function RecurringScreen() {
   }
 
   return (
-    <Screen title="Recurring">
+    <Screen title="Recurring" loading={isLoading}>
       <Card>
         <ThemedText type="small" themeColor="textSecondary">
           You spend about

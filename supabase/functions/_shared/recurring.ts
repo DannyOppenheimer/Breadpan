@@ -5,6 +5,7 @@
 // heuristic starting point; tune the thresholds against real data.
 
 export type TxnForDetection = {
+  account_id: string;
   amount: number;
   date: string; // YYYY-MM-DD
   name: string;
@@ -18,6 +19,8 @@ export type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearl
 
 export type DetectedCharge = {
   merchant_key: string;
+  /** Account the most recent charge came from. */
+  account_id: string;
   display_name: string;
   logo_url: string | null;
   category_primary: string | null;
@@ -98,6 +101,7 @@ export function detectRecurring(txns: TxnForDetection[], today = new Date()): De
 
     results.push({
       merchant_key: key,
+      account_id: last.account_id,
       display_name: last.merchant_name ?? last.name,
       logo_url: last.logo_url,
       category_primary: last.category_primary,
